@@ -1,55 +1,142 @@
-# 联想 82SK 黑苹果 · Iris Xe 与大小核调频
+# 联想 82SK 黑苹果 EFI · Iris Xe 适配与使用教程
 
-联想小新 Pro 16 IAH7（82SK）的一组实机故障记录、可重建的 WhateverXe 修复补丁、CPU 调频插件和诊断工具。适用于排查 **核显卡死重启、合盖后系统已醒但内屏不亮，以及睿频插件已加载却没有生效**。
+本分支（`efi-local`）保存本机实机用过的两套 OpenCore EFI，供同机型参考与回退对照。仓库根目录的源码、补丁和诊断工具见文末[附录](#附录源码基线与排错)。
 
-参考硬件为 i9-12900H（6 个性能核、8 个能效核、20 线程）、Intel Iris Xe `8086:46A6`、2560 × 1600 内屏和 AX211。先核对硬件，再决定要不要动引导。即使同为 82SK，屏幕、网卡和触控板也可能不同。
+> 适用机型：**联想小新 Pro 16 IAH7（82SK）**。即使同为 82SK，屏幕、网卡、触控板也可能不同，套用前请先核对下方硬件清单。
+> 本分支 EFI 的 `config.plist` 已脱敏：`SystemSerialNumber`、`MLB`、`SystemUUID`、`ROM` 均为占位值，**复用前必须填入你自己的有效 SMBIOS**。
 
-> **当前实机环境：macOS Sequoia 15.8.5（24H350）；下列 15.8.3（24H241）为历史基线记录，Tahoe 26.7.4（25G429）只做了离线适配。**
-> 这里没有整套可启动 EFI、系统安装器或预编译的苹果图形驱动。请先准备能实际启动本机的备用引导和可恢复的备份，保留原系统。首次测试不建议抹盘。
+## 一、适配硬件与环境
 
-## 从遇到的问题开始
+| 项目 | 本机配置 |
+|---|---|
+| 机型 | 联想小新 Pro 16 IAH7（82SK） |
+| CPU | i9-12900H（6 性能核 + 8 能效核，20 线程） |
+| 核显 | Intel Iris Xe，PCI ID `8086:46A6` |
+| 内屏 | 2560 × 1600 eDP |
+| 无线/蓝牙 | Intel AX211（ForbiddenItlwm + AirportItlwm） |
+| 系统 | macOS Sequoia 15.8.5（24H350） |
+| 引导 | OpenCore 1.0.x（OpenRuntime 与 1.0.8 逐字节一致） |
+| SMBIOS | `MacBookPro16,2`（已脱敏） |
 
-| 使用时的表现 | 先检查什么 | 解决办法和验证 |
+## 二、EFI 目录与版本清单
+
+| 路径 | 说明 | 关键版本 |
 |---|---|---|
-| 突然卡住、重启，报告里出现核显任务完成通知 | 看驱动栈与队列，区分单任务与双任务同编号 | [核显源码、构建与回退](graphics/README.md) |
-| 处理图片、视频或 Metal 拷贝时死机 | 看是队列没空位，还是渲染先停顿 | [拷贝队列与证据边界](docs/cases.md) |
-| 拔电睡眠后系统在运行，屏幕却不亮 | 对比全程拔电和合盖中接电，记录开盖后的显示状态 | [两种合盖复测](docs/cases.md) |
-| 驱动已加载，但开睿频报错或计数一直为零 | 区分整颗 CPU 控制和逐核控制 | [ADLHWPScale 1.2.0](cpu/README.md) |
-| 升到 26 只剩基础画面，或无线消失 | 对照内核版本上限、驱动顺序和系统配套组件 | [只读检查工具](diagnostics/README.md) |
-| 触控板、键盘、鼠标、USB、声音、Wi-Fi 或蓝牙异常 | 核对控制器、设备 ID、已加载的驱动和实际功能 | [外设排错与配置](docs/peripherals.md) |
+| `EFI/baseline/` | 接入集显补丁前、可正常进系统的留底 | WhateverXe 0.9.0、Lilu 1.7.3、AMFIPass 1.4.1，无 AMFIAnchor |
+| `EFI/graphics/` | 已打集显补丁后、当前在用的配置 | WhateverXe **0.8.7**（82sk 补丁版）、AMFIAnchor 0.1.2、AMFIAnchorInjector 1.0.0、Lilu 1.7.3、AMFIPass 1.4.1 |
 
-## 第一次使用
+### 图形栈（graphics 套）
 
-在 Intel macOS 上安装 Xcode 命令行工具，确认有 Python 3.9 或更高版本。下面仅下载源码、构建诊断工具和读状态，不会挂载 EFI 或修改驱动。
+| 组件 | 版本 |
+|---|---|
+| WhateverXe | 0.8.7（82sk 补丁版） |
+| AMFIAnchor / AMFIAnchorInjector | 0.1.2 / 1.0.0 |
+| AMFIPass | 1.4.1 |
+| Lilu | 1.7.3 |
+| WhateverXe-Graphics | 0.4.6（Common + Sequoia 子包，装到 `/Library/Extensions` 与 `/Library/GPUBundles`） |
+| AppleIntelTGLCompat / Framebuffer / Graphics | 0.8.1 / 16.0.0 / 16.0.0 |
 
-```sh
-git clone https://github.com/mjia948-boop/Lenovo-82SK-Hackintosh.git
-cd Lenovo-82SK-Hackintosh
-python3 -B diagnostics/test.py
-zsh diagnostics/build.zsh
-zsh diagnostics/run.zsh status
+### 外设与辅助 kext
+
+| 组件 | 版本 |
+|---|---|
+| VirtualSMC（Battery/Processor/SuperIO/LightSensor） | 1.3.9 |
+| AppleALC（layout-id 100） | 1.9.9 |
+| CpuTopologyRebuild | 2.0.2 |
+| ForbiddenItlwm / AirportItlwm | 0.8.0 / 2.3.0 |
+| IntelBluetoothFirmware / IntelBTPatcher / BlueToolFixup | 2.5.4 / 2.5.4 / 2.7.3 |
+| NVMeFix / RestrictEvents | 1.1.4 / 1.1.7 |
+| USBToolBox / UTBDefault | 1.2.0 / 1.0 |
+| VoodooPS2Controller / VoodooI2C | 2.3.8 / 2.9.1 |
+| YogaSMC / BrightnessKeys / BTLEAdvFixup | 1.5.3 / 1.0.4 / 0.9.15 |
+| XHCI-unsupported | 0.9.2 |
+
+### 补丁版启动参数（追加在原有 boot-args 之后）
+
+```
+-wex-tgl-s0-csb-resync -wex-d13-s0ix-wells -wex-tgl-nomc -wex-tgl-gpurec -wex-tgl-stampfix -wex-tgl-gpgpu-cmd -wex-tgl-constalt -wex-tgl-ctxcache
 ```
 
-1. **对照自己的配置。** 在 EFI 的工作副本上运行 `python3 diagnostics/oc_check.py /path/to/EFI/OC/config.plist --target 26`。检查 15 时用 `--target 15`。需要保留完整的 Kexts 目录。
-2. **先单独验证核显。** 保存工作，稳定的桌面环境可运行 `zsh diagnostics/run.zsh metal` 留基线。按[核显说明](graphics/README.md)从指定的上游版本构建并在测试盘上替换。安装配套组件、重启、检查实际加载，再运行 `zsh diagnostics/run.zsh full`。完成两次合盖复测。
-3. **再考虑逐核调频。** 只在 25G429 上按 [CPU 文档](cpu/README.md)操作。先在不加载调频插件的配置下确认核显和睡眠，再单独改 CPU 配置。对照两轮耗电、温度和唤醒。出现退化就退回。
-4. **逐个恢复外设。** 先准备有线输入和备用网络。Wi-Fi 使用的是预发布适配方案。26 缺少旧 AppleHDA，内置扬声器和耳机没有在 26 上验证解决。
+SIP：`csr-active-config = 03080000`。
 
-## 验证到哪一步
+## 三、使用教程
 
-| 范围 | 已验证 | 仍需确认 |
+### 1. 开始前准备
+
+- 准备一块可启动本机的备用引导（U 盘或外置盘），保留原系统与原 EFI 备份；
+- 先不要抹盘，首次测试建议在测试盘/外置盘上验证；
+- 确认你的 CPU、核显 PCI ID、网卡与上表一致，不同机型不要直接套用。
+
+### 2. 写入 EFI
+
+1. 从本分支下载 `EFI/graphics/`（当前在用套）或 `EFI/baseline/`（回退基线）；
+2. 挂载目标盘 ESP（macOS 下：`sudo diskutil mount <ESP 分区>`）；
+3. 把整套 `OC` 与 `BOOT` 目录放入 ESP 的 `EFI/` 下，**不要覆盖目标盘上已有的 Windows / 其它系统引导**；
+4. 覆盖前先备份目标盘原 EFI。
+
+### 3. 填入你自己的 SMBIOS（必做）
+
+打开 `EFI/graphics/OC/config.plist` → `PlatformInfo.Generic`，把脱敏占位替换为你自己生成的有效信息：
+
+- `SystemProductName`：`MacBookPro16,2`（可沿用）；
+- `SystemSerialNumber`、`SystemUUID`、`MLB`、`ROM`：用 `MacSerial` 等工具按你机器生成，**切勿沿用仓库里的占位值**。
+
+### 4. 安装配套图形包
+
+EFI 不含苹果图形驱动 bundle。确认 AMFIAnchor 锚点注册成功后，再按上游说明安装 `WhateverXe-Graphics 0.4.6`（Common + Sequoia 子包），由安装脚本重建辅助内核缓存。
+
+> 图形包不在本仓库分发；未装锚点前先不要装图形包，避免 AMFI 拦截导致黑屏或无法进系统。
+
+### 5. 启动与验证
+
+1. 重启，从写入 EFI 的 ESP 引导，OC 选择器（`ShowPicker`）选择 macOS；
+2. 进系统后核对驱动加载：
+
+```sh
+kmutil showloaded --list-only | grep -iE 'TGL|WhateverXe|AMFIAnchor'
+ioreg -r -c AMFIAnchor -l | grep -E 'InstallStatus|LoadedAnchors'
+```
+
+预期：`AMFIAnchor InstallStatus=1`，`LoadedAnchors` 含 `b00t0x`；WhateverXe 0.8.7、TGL Framebuffer/Graphics 已加载。
+
+3. 运行项目诊断工具复测图形栈（见 [diagnostics](diagnostics/README.md)）。本机 15.8.5（24H350）实测结果：
+
+- Metal 2 可用，动态显存 1536 MB；
+- 计算 3 组各 1024 值全部 PASS；
+- 绘制 8 帧 × 40960 像素，错误像素 0；
+- 队列 32 对拷贝、4 在途、32 MiB 逐字节一致；
+- 14 个 TGL 就绪字段全 `YES`，无资源 Fault。
+
+### 6. 回退
+
+- 若引导黑屏或无法进系统，用备用引导启动，再用备份还原目标盘 EFI；
+- 需要对照两套配置时，`EFI/baseline/` 是打补丁前的可进系统留底。
+
+## 四、本机实测结果（15.8.5 / 24H350）
+
+| 范围 | 结果 | 仍需确认 |
 |---|---|---|
-| 15.8.5（24H350）实机 | WhateverXe 0.8.7 + Graphics 0.4.6 + AMFIAnchor 0.1.2 加载正常；Metal 2 可用，动态显存 1536 MB；3 组各 1024 值计算 PASS，8 帧 × 40960 像素错误 0，32 对拷贝 32 MiB 逐字节一致；14 个 TGL 就绪字段全 YES | 开盖/合盖唤醒、长期睡眠与续航待继续观察；内屏原生 2560×1600 档位待确认 |
-| 15.8.3 实机 | 更新核显后 3,072 个计算结果正确，8 帧回读错误像素为 0，32 MiB 拷贝一致。内屏 60 Hz 的两种唤醒均能拖动窗口 | 罕见的原始崩溃通知能否长期不再出现 |
-| 15.8.3 另一次桌面复测 | 内屏 120 Hz 时 2 秒观测到 240 次显示回调，计算、渲染、拷贝都通过 | 没有把 120 Hz 的桌面结果外推到睡眠和续航 |
-| 26.7.4 图形组件 | 对照 Graphics 0.4.6 的 Tahoe 组件完成 44 项定向检查。公开补丁从上游重建出的可执行文件与 15 实测版一致 | 26 真机安装、辅助内核缓存、Metal、内屏和合盖 |
-| 26.7.4 调频 | 正式内核与调试符号核对，308 项导入名称匹配，65,536 组模拟请求和异常路径测试 | 真机启用、实际性能增益、温度和能耗 |
+| 15.8.5（24H350）实机 | WhateverXe 0.8.7 + Graphics 0.4.6 + AMFIAnchor 0.1.2 加载正常；Metal 2，显存 1536 MB；计算/绘制/队列均通过；14 个 TGL 就绪字段全 YES | 开盖/合盖唤醒、长期睡眠与续航待继续观察；内屏原生 2560×1600 档位待确认 |
 
-详细记录见 [实机案例](docs/cases.md)。测试只覆盖所列机器和版本。上游也将部分内屏和睡眠路径标为实验性，见 [WhateverXe 0.8.7 的兼容范围](https://github.com/b00t0x/WhateverXe/blob/0.8.7/README.md#compatibility)。
+> 内屏当前以 1600×1000 @ 120 Hz 缩放模式运行，原生档位可在「系统设置 → 显示器」调整。
 
-## 怎么反馈
+## 五、反馈
 
 在 [Issues](https://github.com/mjia948-boop/Lenovo-82SK-Hackintosh/issues) 提供机型、CPU、核显 PCI ID、系统构建号、实际加载版本、供电变化顺序、是否能拖动窗口，以及能复现的最短步骤。附上已脱敏的错误摘要和诊断输出即可。请勿上传完整 EFI、整份系统报告、序列号、主板识别码、账号、网络地址或原始崩溃转储。
+
+## 附录：源码基线与排错
+
+本分支同时保留上游源码、82sk 补丁、CPU 调频插件和诊断工具，用于复现构建与排错：
+
+| 目录 | 内容 |
+|---|---|
+| [graphics/](graphics/README.md) | WhateverXe 0.8.7 补丁源码、构建与回退说明 |
+| [cpu/](cpu/README.md) | 逐核调频插件（ADLHWPScale） |
+| [diagnostics/](diagnostics/README.md) | Metal 计算/绘制/队列/节奏诊断工具 |
+| [docs/cases.md](docs/cases.md) | 实机故障案例与两次合盖复测记录 |
+| [docs/peripherals.md](docs/peripherals.md) | 触控板、键盘、USB、声音、Wi-Fi、蓝牙排错 |
+
+历史基线记录：15.8.3（24H241）为上游作者实测版本；Tahoe 26.7.4（25G429）只做了离线适配，尚未在本机启动。上游也将部分内屏和睡眠路径标为实验性，见 [WhateverXe 0.8.7 兼容范围](https://github.com/b00t0x/WhateverXe/blob/0.8.7/README.md#compatibility)。
 
 ## 许可与来源
 
