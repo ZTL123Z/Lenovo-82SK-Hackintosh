@@ -28,6 +28,7 @@ python3 diagnostics/oc_check.py /path/to/EFI/OC/config.plist --target 26 --cpu
 ```sh
 zsh diagnostics/build.zsh
 zsh diagnostics/run.zsh status
+zsh diagnostics/sleep_check.zsh
 ```
 
 status 检查硬件、系统构建、供电方式、已加载扩展版本及可用的 CPU 调频计数。两个相同版本号的 WhateverXe 可以含有不同修复。可另用下面两条命令，在本机对照已加载和候选扩展的 Mach-O UUID。请将最后的路径替换为实际构建输出。
@@ -53,3 +54,7 @@ zsh diagnostics/run.zsh full
 | 超时与重置 | 每轮开始前和结束后都检查累计值。已有超时或重置，即使测试过程中未新增，也会提示检查此前的异常 |
 
 测试使用离屏绘制和系统显示回调。它不能代替人眼观察亮屏、闪烁或拖动窗口。按[两种合盖流程](../docs/cases.md)分别测，每次开盖后重跑。若测试未通过，请保存输出，并记录是在升级前、CPU 关闭时还是 CPU 开启时发生。
+
+## 睡眠与待机状态核对
+
+`sleep_check.zsh` 只读输出供电、电量、当前电源策略（待机/休眠/睡眠延迟等）、系统与内核持有的电源断言，以及睡眠相关已加载扩展。它不挂载引导、不写 NVRAM、不改电源策略。合盖前后各跑一次对照断言变化；后台唤醒与待机记录用脚本末尾给出的 `pmset -g log` 命令在本地核对，反馈前先脱敏。该脚本用于配合[插电合盖静置断电案例](../docs/cases.md)的复测，不判断核显补丁是否生效。

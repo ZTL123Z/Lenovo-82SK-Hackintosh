@@ -51,6 +51,28 @@ pmset -g log | grep -E 'Entering Sleep|DarkWake|Wake from|Wake reason' | tail -n
 
 如果系统没有醒、面板背光亮却没有图、或者仅外接屏失效，请分开报告。遇到异常先用原引导进入原系统，保留复现步骤。不要反复改动 CPU、核显、睡眠和蓝牙后才一次性验证。
 
+## 5. 插电合盖静置后整机断电，开盖冷启动且工作区丢失
+
+**识别。** 纯插电状态下锁定屏幕再合盖，静置数分钟到数十分钟后整机断电；开盖不从睡眠恢复，必须按电源键冷启动，重启前打开的应用、窗口和工作区全部不保留。`/Library/Logs/DiagnosticReports/` 下没有 `.panic` 内核恐慌。该机 `hibernatemode=3`、`standby=1`，AC 电量 83%（>50%），按 `standbydelayhigh=86400` 理论 24 小时后才转待机，当前却在短时间内掉电，与配置的待机延迟不符。
+
+**已核对的现场（15.8.5 / 24H350）。**
+
+- 核显钩子已就绪：`TGLS0SleepHookRouted`、`TGLCSB12Routed`、`TGLCSB12ModePatched`、`TGLBlitAdmissionReady`、`WEXDisplay13HostPowerReady` 等均为 `Yes`，`WhateverXeGraphicsABI = <01000000>`。
+- 同期存在两类独立记录：`Sleep Wake Failure in EFI`，失败码 `0x00000000 0x0000001f`，均在开机后约 50 秒内上报；另有多次 `shutdownStall`，发生在关机/重启终止阶段，不能与合盖静置断电直接等同。
+- 内核持有三条 USB 断言：蓝牙 USB 主控、内置 RGB 摄像头、USB 光电鼠标，均为 `level=255`，是睡眠漏电或阻止正常睡眠的待查线索。
+
+**分层结论（当前证据不足以改核显补丁）。** 现有证据只覆盖开机短时唤醒失败、关机终止卡顿和 USB 断言持有，缺少合盖静置到断电之间的 `Sleep / Standby / Hibernate / Shutdown` 全段记录，也没有内核栈指向核显电源域。按本仓库规范，不在无 panic、无栈证据时猜测性修改 WhateverXe 电源域代码。可能归属分三层：TGL S0ix/电源 well 睡眠路径、USB/蓝牙外设睡眠漏电、macOS 待机或 `sleepimage` 写入策略。
+
+**复测步骤。** 先用只读脚本记录合盖前后状态：
+
+```sh
+zsh diagnostics/sleep_check.zsh
+```
+
+按 10 / 30 / 60 分钟三档合盖静置，开盖后记录是否自动点亮、是否回到原桌面、窗口是否保留、电量变化。另做一组策略对照（只改 `pmset`，不动 EFI）：关闭 `standby`、`proximitywake`、`tcpkeepalive` 后观察是否仍掉电。复现后再取 `pmset -g log` 中本次 `Sleep → 断电` 全段记录和 `Sleep Wake Failure` / `shutdown cause` 摘要，脱敏后再判断归属。若证据指向核显 S0ix/电源 well，才在 `graphics/82sk.patch` 对应路径做最小改动并补离线回放用例；若落在外设或电源策略层，只更新外设排查清单，不改核显补丁。
+
+**待确认。** 断电前是否复现 `0x1f` 唤醒失败；三条 USB 断言在睡眠前拔掉鼠标/停用摄像头和蓝牙后是否释放；`sleepimage` 是否正常写入。
+
 ## 4. 拔电后觉得变慢，调频插件却显示已加载
 
 在 15.8.3 上读到旧插件 `route_ok=1`，同时 `enable=0` 且写入次数为 0。调频控制方式已经变成整颗 CPU 共同请求，旧插件的逐核检查主动拒绝启用。这个状态和核显队列崩溃需要分开验证。
